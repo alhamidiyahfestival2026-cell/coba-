@@ -68,8 +68,14 @@ button.secondary { background: #e7efeb; }
       </label>
 
       <label>
+        Cari Tim
+        <input id="cari" type="search" placeholder="Ketik nama tim, contoh: prisma" autocomplete="off">
+      </label>
+
+      <label>
         Pilih Tim
         <select id="tim" required></select>
+        <small id="infoCari"></small>
       </label>
 
       <div class="table-wrap">
@@ -185,15 +191,8 @@ function sel(tr, teks, kelas) {
 
 function tampil() {
   const semuaTim = [...new Set(pemain.map(p => p.tim))].sort();
-  const dipilih = $("tim").value;
 
-  $("tim").replaceChildren(...semuaTim.map(t => new Option(t, t)));
-
-  if (semuaTim.includes(dipilih)) {
-    $("tim").value = dipilih;
-  }
-
-  tampilPemain();
+  isiTim();
 
   $("rekap").replaceChildren();
 
@@ -218,6 +217,25 @@ function tampil() {
       sel(tr, p.nama + " (" + p.tim + ")", "kiri");
       sel(tr, p.gol);
     });
+}
+
+function isiTim(pilih) {
+  const semuaTim = [...new Set(pemain.map(p => p.tim))].sort();
+  const kata = $("cari").value.trim().toLowerCase();
+  const dipilih = pilih !== undefined ? pilih : $("tim").value;
+  const hasil = semuaTim.filter(t => t.toLowerCase().includes(kata));
+
+  $("tim").replaceChildren(...hasil.map(t => new Option(t, t)));
+
+  if (hasil.includes(dipilih)) {
+    $("tim").value = dipilih;
+  }
+
+  $("infoCari").textContent = kata
+    ? (hasil.length ? hasil.length + " tim ditemukan" : "Tidak ada tim yang cocok")
+    : "";
+
+  tampilPemain();
 }
 
 function tampilPemain() {
@@ -293,6 +311,8 @@ $("login").addEventListener("submit", e => {
 });
 
 $("tim").addEventListener("change", tampilPemain);
+$("cari").addEventListener("input", () => isiTim());
+$("cari").addEventListener("keydown", e => { if (e.key === "Enter") e.preventDefault(); });
 
 $("muat").addEventListener("click", e => {
   jalankan(
@@ -308,6 +328,7 @@ $("keluar").addEventListener("click", () => {
   $("unduh").hidden = true;
 
   $("pin").value = "";
+  $("cari").value = "";
   $("login").hidden = false;
   $("panel").hidden = true;
 
@@ -349,8 +370,11 @@ $("catat").addEventListener("submit", e => {
       hasilTerakhir = teksHasil;
       namaFileTerakhir = namaFileHasil;
       $("unduh").hidden = false;
+      const timDipilih = $("tim").value;
+      const kataCari = $("cari").value;
       $("catat").reset();
-      tampilPemain();
+      $("cari").value = kataCari;
+      isiTim(timDipilih);
     },
     "Hasil pertandingan berhasil disimpan."
   );
