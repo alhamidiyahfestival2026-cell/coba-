@@ -59,3 +59,25 @@ begin
       from pemain where tim = p_tim and nomor = v_nomor;
   end loop;
 end $$;
+
+-- ===== Update v2: catat hasil DUA tim sekaligus dalam satu transaksi =====
+-- (aman dijalankan ulang)
+create or replace function catat_pertandingan(p_laga text, p_data jsonb)
+returns void language plpgsql as $$
+declare
+  d jsonb;
+begin
+  for d in select * from jsonb_array_elements(p_data) loop
+    perform catat_hasil(d->>'tim', p_laga, d->'catatan');
+  end loop;
+end $$;
+
+-- Izin untuk server (service_role)
+grant usage on schema public to service_role;
+grant all on table public.pemain to service_role;
+grant all on table public.log_pertandingan to service_role;
+grant all on all sequences in schema public to service_role;
+grant execute on function public.catat_hasil(text, text, jsonb) to service_role;
+grant execute on function public.catat_pertandingan(text, jsonb) to service_role;
+
+notify pgrst, 'reload schema';

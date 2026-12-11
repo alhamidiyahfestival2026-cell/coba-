@@ -11,6 +11,16 @@ function samaPersis(a, b) {
 const ambil = () =>
   sb("/pemain?select=tim,nomor,nama,status,gol,kuning,merah&order=tim.asc,nomor.asc");
 
+// Nama pertandingan yang sudah pernah dicatat (untuk tanda "sudah dicatat" di halaman admin)
+async function ambilLaga() {
+  try {
+    const r = await sb("/log_pertandingan?select=laga&limit=5000");
+    return [...new Set(r.map(x => x.laga).filter(Boolean))];
+  } catch {
+    return [];
+  }
+}
+
 module.exports = async (req, res) => {
   if (req.method !== "POST") return res.status(405).json({ ok: false, error: "Method not allowed" });
   if (!process.env.ADMIN_PIN || !configured()) {
@@ -27,27 +37,41 @@ module.exports = async (req, res) => {
 
   try {
     if (b.aksi === "ambil") {
-      return res.status(200).json({ ok: true, pemain: await ambil() });
+      return res.status(200).json({ ok: true, pemain: await ambil(), tercatat: await ambilLaga() });
     }
 
     if (b.aksi === "catat") {
-      const tim = String(b.tim || "").trim();
       const laga = String(b.laga || "").trim().slice(0, 80);
-      const catatan = Array.isArray(b.catatan) ? b.catatan : [];
-      if (!tim || !catatan.length) return res.status(200).json({ ok: false, error: "Data hasil tidak lengkap." });
+      // Format baru: hasil = [{tim, catatan}, {tim, catatan}] (dua tim dalam satu pertandingan)
+      const masuk = Array.isArray(b.hasil) ? b.hasil : [{ tim: b.tim, catatan: b.catatan }];
 
-      const bersih = catatan.map(c => ({
-        nomor: Number(c.nomor),
-        gol: Number(c.gol) || 0,
-        kuning: Number(c.kuning) || 0,
-        merah: Number(c.merah) || 0
-      }));
-      if (bersih.some(c => ![c.nomor, c.gol, c.kuning, c.merah].every(Number.isInteger))) {
-        return res.status(200).json({ ok: false, error: "Angka harus bilangan bulat." });
+      const data = [];
+      for (const h of masuk) {
+        const tim = String((h && h.tim) || "").trim();
+        const catatan = Array.isArray(h && h.catatan) ? h.catatan : [];
+        if (!tim) return res.status(200).json({ ok: false, error: "Data hasil tidak lengkap." });
+        if (!catatan.length) continue; // tim tanpa gol/kartu dilewati
+
+        const bersih = catatan.map(c => ({
+          nomor: Number(c.nomor),
+          gol: Number(c.gol) || 0,
+          kuning: Number(c.kuning) || 0,
+          merah: Number(c.merah) || 0
+        }));
+        if (bersih.some(c => ![c.nomor, c.gol, c.kuning, c.merah].every(Number.isInteger))) {
+          return res.status(200).json({ ok: false, error: "Angka harus bilangan bulat." });
+        }
+        data.push({ tim, catatan: bersih });
       }
 
-      await sb("/rpc/catat_hasil", { method: "POST", body: { p_tim: tim, p_laga: laga, p_catatan: bersih } });
-      return res.status(200).json({ ok: true, pemain: await ambil() });
+      if (!laga || !data.length) return res.status(200).json({ ok: false, error: "Data hasil tidak lengkap." });
+      if (new Set(data.map(d => d.tim)).size !== data.length) {
+        return res.status(200).json({ ok: false, error: "Tim yang sama terkirim dua kali." });
+      }
+
+      // Satu transaksi: kalau salah satu tim gagal, dua-duanya batal
+      await sb("/rpc/catat_pertandingan", { method: "POST", body: { p_laga: laga, p_data: data } });
+      return res.status(200).json({ ok: true, pemain: await ambil(), tercatat: await ambilLaga() });
     }
 
     return res.status(200).json({ ok: false, error: "Aksi tidak dikenal." });
@@ -55,7 +79,9 @@ module.exports = async (req, res) => {
     const m = String(err.message);
     return res.status(200).json({
       ok: false,
-      error: m.includes("check constraint") ? "Koreksi membuat total jadi minus." : m
+      error: m.includes("check constraint") ? "Koreksi membuat total jadi minus."
+        : m.includes("catat_pertandingan") ? "Fungsi database belum diperbarui. Jalankan SQL terbaru di Supabase (lihat database.sql)."
+        : m
     });
   }
 };
