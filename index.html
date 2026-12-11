@@ -17,6 +17,11 @@
   input, select { width: 100%; min-width: 0; padding: 10px; font-size: 16px; border: 1px solid #b9c8c1; border-radius: 8px; margin-top: 4px; }
   select { background: #fff; }
   input:focus, select:focus { outline: 2px solid #f4b400; border-color: transparent; }
+  small { display: block; color: #5b6f66; font-size: .78rem; margin-top: 4px; font-weight: 400; }
+  .jadwal-tim { background: #fff8e0; border: 1px solid #f4b400; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: .88rem; }
+  .jadwal-tim strong { display: block; margin-bottom: 4px; }
+  .jadwal-tim div { margin-top: 3px; }
+  [hidden] { display: none !important; }
   .row { display: grid; grid-template-columns: 24px 1fr 84px; gap: 8px; align-items: center; margin-bottom: 8px; }
   .row input { margin-top: 0; }
   .row.head { font-size: .75rem; font-weight: 700; color: #5b6f66; }
@@ -36,7 +41,9 @@
 
   <form id="form">
     <section>
-      <label>Nama Tim (peserta pertandingan Sabtu, 12 Desember 2026)<select id="tim" required></select></label>
+      <label>Cari Nama Tim<input id="cariTim" type="search" placeholder="Ketik nama tim, contoh: prisma" autocomplete="off"></label>
+      <label>Nama Tim (peserta pertandingan Sabtu, 12 Desember 2026)<select id="tim" required></select><small id="infoCari"></small></label>
+      <div id="jadwalTim" class="jadwal-tim" hidden></div>
       <label>Official<input id="official" maxlength="80" required></label>
     </section>
     <section>
@@ -52,36 +59,71 @@
   </form>
 </main>
 
+<script src="/jadwal.js"></script>
 <script>
 // Data dikirim ke serverless function Vercel, yang menyimpannya ke database Supabase
 const API_URL = "/api/submit";
 
-// Daftar tim yang bertanding hari Sabtu, 12 Desember 2026 (sesuai jadwal)
+// Daftar tim & jam main diambil dari jadwal.js (sesuai rundown Sabtu, 12 Desember 2026)
 const TIM_SABTU = {
-  "Lapangan SGH": [
-    "SMPN 5 Depok B", "SMPIT AL-HAMIDIYAH A", "SMPN 1 Depok B", "SMPIF Al-Fikri Depok",
-    "PP Cendikia Amanah", "PP Nidzomul Karim", "SMPN 30 Depok B", "SMPN 5 Depok A",
-    "SMPIT Al-Haraki", "SMP Al-Hayyu Khazanah", "SMPN 258 Jakarta", "SMP DianDidaktika",
-    "MTs Al-Hamidiyah", "SMPI Al-Istiqomah", "SMP Prisma"
-  ],
-  "Lapangan WTC": [
-    "SMAN 6 Depok A", "MA Ar-Ridha", "MA Hidayatullah", "MAN 24 Jakarta A",
-    "SMAI Dian Didaktika", "SMAN 5 Depok", "SMK Prisma A", "SMK Yadika 12",
-    "SMK Setia Negara B", "SMAN 9 Depok", "MA Islamiyah", "SMK Citra Negara",
-    "SMAN 6 Depok B", "SMK Prisma B", "MA Al Amanah", "MAN 24 Jakarta B",
-    "SMK Setia Negara A", "SMA Al-Wildan 8 Islamic", "SMA Bintara"
-  ]
+  "Lapangan SGH": daftarTim("SGH"),
+  "Lapangan WTC": daftarTim("WTC")
 };
-(function () {
+
+// "SMPN 5 Depok B — 09.00 & 13.30"
+function labelTim(t) {
+  return t + " — " + jadwalTim(t).map(j => j.mulai).join(" & ");
+}
+
+function isiTim() {
   const pilih = document.getElementById("tim");
-  pilih.append(new Option("-- Pilih tim --", ""));
+  const kata = document.getElementById("cariTim").value.trim().toLowerCase();
+  const dipilih = pilih.value;
+  let jumlah = 0;
+
+  pilih.replaceChildren(new Option("-- Pilih tim --", ""));
   Object.entries(TIM_SABTU).forEach(([lapangan, daftar]) => {
+    const cocok = daftar.filter(t => labelTim(t).toLowerCase().includes(kata));
+    if (!cocok.length) return;
     const grup = document.createElement("optgroup");
     grup.label = lapangan;
-    daftar.forEach(t => grup.append(new Option(t, t)));
+    cocok.forEach(t => grup.append(new Option(labelTim(t), t)));
     pilih.append(grup);
+    jumlah += cocok.length;
   });
-})();
+
+  if (dipilih) pilih.value = dipilih;
+
+  document.getElementById("infoCari").textContent = kata
+    ? (jumlah ? jumlah + " tim ditemukan" : "Tidak ada tim yang cocok")
+    : "";
+
+  tampilJadwalTim();
+}
+
+// Kotak jadwal di bawah dropdown: jam, lapangan, dan lawan
+function tampilJadwalTim() {
+  const box = document.getElementById("jadwalTim");
+  const tim = document.getElementById("tim").value;
+  box.replaceChildren();
+  if (!tim) { box.hidden = true; return; }
+
+  const judul = document.createElement("strong");
+  judul.textContent = "Jadwal main " + tim + ":";
+  box.append(judul);
+
+  jadwalTim(tim).forEach(j => {
+    const d = document.createElement("div");
+    d.textContent = j.mulai + "–" + j.selesai + " · Lapangan " + j.lap + " · lawan " + j.lawan;
+    box.append(d);
+  });
+  box.hidden = false;
+}
+
+isiTim();
+document.getElementById("cariTim").addEventListener("input", isiTim);
+document.getElementById("cariTim").addEventListener("keydown", e => { if (e.key === "Enter") e.preventDefault(); });
+document.getElementById("tim").addEventListener("change", tampilJadwalTim);
 
 
 function buatBaris(id, jumlah, wajib) {
@@ -144,6 +186,7 @@ form.addEventListener("submit", async e => {
     try { hasil = await res.json(); } catch { throw new Error("Respons server tidak valid"); }
     if (!hasil.ok) throw new Error(hasil.error || "Terjadi kesalahan");
     form.reset();
+    isiTim();
     pesan(`Data tim ${data.tim} berhasil dikirim!`, "ok");
   } catch (err) {
     pesan("Gagal kirim: " + err.message, "err");
